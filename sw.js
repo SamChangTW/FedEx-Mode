@@ -14,6 +14,8 @@ const CRITICAL_ASSETS = [
   './manifest.json',
   './assets/fedex-commercial-invoice-form-tw.pdf',
   './assets/fedex-icon.png',
+  './assets/icon-192.png',
+  './assets/apple-touch-icon.png',
 ];
 
 // 選用資源：CDN 套件，快取失敗不影響 SW 安裝

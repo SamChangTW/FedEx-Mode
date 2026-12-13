@@ -152,9 +152,21 @@ test('SOP A 禁區鎖定：parseTextWithNER 對標準 FedEx 標籤解析零迴�
   assert.equal(ent.country, 'United States');
 });
 
-test('版本與安全護欄：version.js 為 v3.0 且主程式零明文金鑰', () => {
+test('版本、行動圖示與安全護欄：version.js 為 v3.1、圖示規格齊全且主程式零明文金鑰', () => {
   const verSrc = fs.readFileSync(path.join(ROOT, 'version.js'), 'utf8');
-  assert.match(verSrc, /APP_VERSION\s*=\s*'v3\.0'/);
+  assert.match(verSrc, /APP_VERSION\s*=\s*'v3\.1'/);
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /rel="apple-touch-icon"[^>]*apple-touch-icon\.png/);
+  for (const iconPath of [
+    'favicon.ico',
+    'assets/favicon-96x96.png',
+    'assets/apple-touch-icon.png',
+    'assets/icon-192.png',
+    'assets/fedex-icon.png',
+    'assets/icon-maskable-512.png',
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, iconPath)), `缺少圖示檔案：${iconPath}`);
+  }
   const keyPrefix = ['AIza', 'Sy'].join('');
   for (const f of ['index.html', 'main.js', 'invoice-helpers.js', 'sw.js', 'style.css']) {
     const content = fs.readFileSync(path.join(ROOT, f), 'utf8');
