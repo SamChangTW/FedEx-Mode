@@ -1,10 +1,14 @@
-// FedEx OCR 商業發票主邏輯 — 版本號單源於 version.js（改版只改那一檔）；PDF 版面沿用「v1.7M 原始制式表格」校準座標
+// FedEx OCR 商業發票主邏輯（v3.0）— 版本號單源於 version.js；PDF 校準座標與 NER 正則嚴格鎖定不變
 const byId = (id) => document.getElementById(id);
+const H = window.FedExInvoiceHelpers;
 
 // UI 元件參照
 const btnCameraText = byId("btnCameraText");
 const btnRunNER = byId("btnRunNER");
 const photoInput = byId("photoInput");
+const albumInput = byId("albumInput");
+const photoPreviewBox = byId("photoPreviewBox");
+const previewImg = byId("preview");
 const rawText = byId("rawText");
 const textExtractStatus = byId("textExtractStatus");
 
@@ -23,11 +27,60 @@ const postalCodeEl = byId("postalCode");
 const phoneEl = byId("phone");
 
 const btnPdf = byId("btnPdf");
+const btnSharePdf = byId("btnSharePdf");
 const outStatus = byId("outStatus");
 const btnClear = byId("btnClear");
 const useFedExTpl = byId("useFedExTpl");
+const btnToggleTpl = byId("btnToggleTpl");
 const tplInput = byId("tplInput");
 const tplRow = byId("tplRow");
+
+const btnApplySender = byId("btnApplySender");
+const btnSaveSender = byId("btnSaveSender");
+const draftStatusEl = byId("draftStatus");
+const btnTheme = byId("btnTheme");
+const themeLabel = byId("themeLabel");
+const metaTheme = byId("meta-theme-color");
+const toastEl = byId("app-toast");
+
+const FIELD_MAP = {
+  awb, date: dateEl, seller, sellerAddr, buyer, buyerAddr,
+  country: countryEl, postalCode: postalCodeEl, phone: phoneEl,
+  desc, amount, weight, pieces, rawText,
+};
+const draftStore = H.createDraftStore();
+const senderPresetStore = H.createSenderPresetStore();
+const THEME_STORAGE_KEY = 'fedex_invoice_theme';
+
+let _toastTimer = null;
+function showToast(msg) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 2400);
+}
+
+// ===== 雙主題切換（深碳灰暗黑 × 戶外日光高對比）=====
+function applyTheme(mode, notify) {
+  const next = mode === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  if (metaTheme) metaTheme.content = next === 'light' ? '#F5F3EE' : '#111113';
+  if (btnTheme) btnTheme.setAttribute('aria-pressed', String(next === 'light'));
+  if (themeLabel) themeLabel.textContent = next === 'light' ? '日光' : '暗黑';
+  try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch (_) { /* 略過 */ }
+  if (notify) showToast(next === 'light' ? '已切換為戶外日光高對比模式' : '已切換為深碳灰暗黑模式');
+}
+try {
+  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+  if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme, false);
+} catch (_) { /* 略過 */ }
+if (btnTheme) {
+  btnTheme.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next, true);
+  });
+}
 
 // === Tesseract Worker Singleton（含並發保護，防止重複建立 Worker）===
 let _tesseractWorker = null;
@@ -46,12 +99,22 @@ async function getTesseractWorker() {
   return _tesseractWorkerPromise;
 }
 
-// 切換模板上傳列顯示狀態
+// 切換自訂模板上傳列顯示狀態
 if (useFedExTpl && tplRow) {
+  let customTplOpen = false;
   const syncTplRow = () => {
-    tplRow.style.display = useFedExTpl.checked ? 'flex' : 'none';
+    const enabled = useFedExTpl.checked;
+    if (btnToggleTpl) btnToggleTpl.classList.toggle('hidden', !enabled);
+    tplRow.classList.toggle('hidden', !enabled || !customTplOpen);
   };
   useFedExTpl.addEventListener('change', syncTplRow);
+  if (btnToggleTpl) {
+    btnToggleTpl.addEventListener('click', () => {
+      customTplOpen = !customTplOpen;
+      btnToggleTpl.setAttribute('aria-expanded', String(customTplOpen));
+      syncTplRow();
+    });
+  }
   syncTplRow();
 }
 
@@ -69,7 +132,7 @@ function getGeminiKey() { return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
 function updateGeminiModeLabel() {
   if (!geminiModeLabel) return;
   const hasKey = Boolean(getGeminiKey());
-  geminiModeLabel.textContent = hasKey ? '✨ Gemini Vision 模式' : '📷 本地 OCR 模式';
+  geminiModeLabel.textContent = hasKey ? 'Gemini 3.8 Vision 模式' : '本地離線 OCR 模式';
   geminiModeLabel.className = `gemini-mode-label ${hasKey ? 'is-active' : 'is-inactive'}`;
 }
 
@@ -85,11 +148,13 @@ if (btnToggleGeminiSettings) {
 if (btnSaveGeminiKey) {
   btnSaveGeminiKey.addEventListener('click', () => {
     const k = geminiApiKeyInput?.value.trim();
-    if (!k) { alert('請輸入 API Key'); return; }
+    if (!k) { showToast('請輸入有效的 Gemini API Key'); return; }
     localStorage.setItem(GEMINI_KEY_STORAGE, k);
     geminiSettingsPanel?.classList.remove('is-open');
+    btnToggleGeminiSettings?.setAttribute('aria-expanded', 'false');
     updateGeminiModeLabel();
-    setStatus('✅ Gemini API Key 已儲存，拍照將使用 Gemini Vision 辨識');
+    setStatus('Gemini API Key 已儲存於本機，拍照將採用 Gemini 3.8 Vision 辨識');
+    showToast('已啟用 Gemini 3.8 Vision 模式');
   });
 }
 if (btnClearGeminiKey) {
@@ -97,10 +162,11 @@ if (btnClearGeminiKey) {
     localStorage.removeItem(GEMINI_KEY_STORAGE);
     if (geminiApiKeyInput) geminiApiKeyInput.value = '';
     updateGeminiModeLabel();
-    setStatus('已清除 Gemini Key，將改用本地 OCR 模式');
+    setStatus('已清除 Gemini Key，將改用本地離線 OCR 模式');
+    showToast('已清除 API Key');
   });
 }
-updateGeminiModeLabel(); // 頁面載入時初始化模式標示
+updateGeminiModeLabel();
 
 // ===== 版本顯示單源注入（改版只需改 version.js，標題與副標自動跟上）=====
 (function injectVersionLabel() {
@@ -111,102 +177,67 @@ updateGeminiModeLabel(); // 頁面載入時初始化模式標示
   if (sub) sub.textContent = `${ver} · ${sub.textContent}`;
 })();
 
-// ===== Gemini Vision API 辨識函式 =====
+// ===== Gemini 3.8 Vision API 辨識函式（現役 GA 鏈＋思考段落過濾）=====
 async function analyzeWithGeminiVision(imageDataUrl) {
   const apiKey = getGeminiKey();
   if (!apiKey) throw new Error('No Gemini API Key');
 
-  // 將 base64 img 重新分離為純 data
   const base64Data = imageDataUrl.split(',')[1];
   const mimeType   = imageDataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
 
-  const prompt = `你是一個 FedEx 提單解析助手。請從這張 FedEx 國際快遞提單圖片中，
-精確提取以下欄位。只回傳 JSON，不要任何其他文字。
-
-{
-  "awb": "純數孯追蹤碼，12位數字，移除空格(來自 TRK# 欄位)",
-  "shipDate": "YYYY-MM-DD 格式(來自 SHIP DATE:)",
-  "senderName": "寄件人姓名(來自 SIGN: 欄位最可靠)",
-  "senderCompany": "寄件人公司名",
-  "senderAddress": "寄件人地址(一行)",
-  "receiverName": "收件人姓名(TO 後第一行)",
-  "receiverCompany": "收件人公司名",
-  "receiverAddress": "收件人完整地址",
-  "description": "貨品說明(來自 DESC1:)",
-  "weight": "如 0.50 KG(來自 ACTWGT:)",
-  "amount": "CUSTOMS VALUE 的純數字",
-  "country": "目的地國家名稱",
-  "postalCode": "收件人郵遞區號(若有)",
-  "phone": "電話號碼含國碼(若有)",
-  "pieces": "件數(來自 PKG: X of Y 的 Y，若有)"
-}`;
-
-  // 依序嘗試有效模型，直到成功為止
-  const MODELS_TO_TRY = [
-    'v1beta/models/gemini-3.5-flash:generateContent',
-    'v1beta/models/gemini-2.5-flash:generateContent',
-    'v1beta/models/gemini-2.0-flash:generateContent',
-  ];
-
   let resp = null;
-  let allErrors = [];
-  for (const modelPath of MODELS_TO_TRY) {
-    const url = `https://generativelanguage.googleapis.com/${modelPath}?key=${apiKey}`;
+  let usedModel = '';
+  const allErrors = [];
+  for (const model of H.GEMINI_MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
+      setStatus(`Gemini Vision 辨識中（${model}）…`);
       resp = await fetch(url, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64Data } }
-            ]
-          }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" }
-        })
+        body: JSON.stringify(H.buildGeminiVisionBody({ mimeType, base64Data, model })),
       });
       clearTimeout(timeoutId);
 
-      if (resp.ok) break;
+      if (resp.ok) { usedModel = model; break; }
       const errText = await resp.text();
       let shortErr = errText;
-      try { shortErr = JSON.parse(errText).error.message; } catch(e){}
-      allErrors.push(`[${modelPath.split('/')[2].split(':')[0]}] ${resp.status}: ${shortErr}`);
-    } catch(e) {
+      try { shortErr = JSON.parse(errText).error.message; } catch (_) {}
+      allErrors.push(`[${model}] ${resp.status}: ${shortErr}`);
+    } catch (e) {
       clearTimeout(timeoutId);
       const errMsg = e.name === 'AbortError' ? '請求逾時 (30s)' : e.message;
-      allErrors.push(`[${modelPath.split('/')[2].split(':')[0]}] Err: ${errMsg}`);
+      allErrors.push(`[${model}] Err: ${errMsg}`);
     }
   }
   if (!resp || !resp.ok) {
     let availableModels = '';
     try {
-      const listResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
+      const listResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
       if (listResp.ok) {
         const listJson = await listResp.json();
         const models = (listJson.models || [])
           .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
           .map(m => m.name.split('/')[1])
           .join(', ');
-        availableModels = `\n\n[系統偵測] 您這個 API Key 有權限調用的模型有：\n${models}`;
+        availableModels = `\n\n[系統偵測] 此 API Key 可呼叫的模型：\n${models}`;
       }
-    } catch(e) {}
-    throw new Error(`所有模型皆失敗:\n` + allErrors.join('\n') + availableModels);
+    } catch (_) {}
+    throw new Error('所有模型皆失敗:\n' + allErrors.join('\n') + availableModels);
   }
 
   const json = await resp.json();
-  const rawContent = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  // 移除 markdown 代碼區塊符號再解析
-  const cleanJson = rawContent.replace(/```json\s*/ig, '').replace(/```/g, '').trim();
+  const rawContent = H.extractGeminiText(json);
   try {
-    return JSON.parse(cleanJson);
+    const parsed = H.parseGeminiJson(rawContent);
+    console.debug(`[Gemini Vision] 成功使用模型: ${usedModel}`);
+    return parsed;
   } catch (err) {
-    console.error("Gemini Raw Output:", rawContent);
-    throw new Error(`JSON 解析失敗: ${err.message}\nGemini 回傳內容: ${rawContent.substring(0,100)}...`);
+    console.error('Gemini Raw Output:', rawContent);
+    throw err;
   }
 }
 
@@ -230,50 +261,60 @@ function fillFieldsFromGemini(data) {
   if (data.postalCode)      postalCodeEl.value = data.postalCode;
   if (data.phone)           phoneEl.value      = data.phone;
   if (data.pieces)          pieces.value       = data.pieces;
+  scheduleDraftSave();
+  clearInvalidHighlights();
 }
 
-// ===== 拍照流程：Gemini Vision 優先，降級為 Tesseract =====
-if (photoInput) {
-  photoInput.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setStatus('讀取圖片中…');
-      const { canvas } = await loadImageToCanvas(file);
-      const apiKey = getGeminiKey();
+// ===== 拍照／相簿選圖流程：顯示可收合原圖預覽 + Gemini Vision 優先，降級為 Tesseract =====
+function showPhotoPreview(dataUrl) {
+  if (!photoPreviewBox || !previewImg) return;
+  previewImg.src = dataUrl;
+  photoPreviewBox.classList.remove('hidden');
+}
 
-      if (apiKey) {
-        // === Gemini Vision 路徑 ===
-        setStatus('✨ 使用 Gemini Vision 辨識中，請稍候…');
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        const geminiData = await analyzeWithGeminiVision(dataUrl);
-        fillFieldsFromGemini(geminiData);
-        rawText.value = JSON.stringify(geminiData, null, 2);
-        syncNerButtonState();
-        setStatus('✅ Gemini Vision 辨識完成！請確認欄位內容');
-      } else {
-        // === Tesseract OCR 降級路徑 ===
-        setStatus('📷 使用本地 OCR 擷取中…');
-        const txt = await extractTextFromImage(canvas);
-        rawText.value = (txt || '').trim();
-        syncNerButtonState();
-        setStatus(txt && txt.trim()
-          ? '已擷取文字，請按「使用文字智能帶入（NER）」'
-          : '未擷取到可用文字，請嘗試較清晰的照片');
-      }
-    } catch (err) {
-      console.error(err);
-      setStatus('辨識失敗：' + (err?.message || err));
-    } finally {
-      photoInput.value = '';
+async function handlePhotoFile(file) {
+  if (!file) return;
+  try {
+    setStatus('讀取並壓縮圖片中…');
+    const { canvas } = await loadImageToCanvas(file);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    showPhotoPreview(dataUrl);
+    const apiKey = getGeminiKey();
+
+    if (apiKey) {
+      setStatus('使用 Gemini 3.8 Vision 辨識中，請稍候…');
+      const geminiData = await analyzeWithGeminiVision(dataUrl);
+      fillFieldsFromGemini(geminiData);
+      rawText.value = JSON.stringify(geminiData, null, 2);
+      syncNerButtonState();
+      setStatus('Gemini Vision 辨識完成，請核對下方欄位');
+      showToast('AI 辨識完成，已填入欄位');
+    } else {
+      setStatus('使用本地離線 OCR 擷取中…');
+      const txt = await extractTextFromImage(canvas);
+      rawText.value = (txt || '').trim();
+      syncNerButtonState();
+      scheduleDraftSave();
+      setStatus(txt && txt.trim()
+        ? '已擷取文字，請點按「文字智能帶入（NER）」'
+        : '未擷取到可用文字，請嘗試更清晰的照片');
     }
-  });
+  } catch (err) {
+    console.error(err);
+    setStatus('辨識失敗：' + (err?.message || err));
+  } finally {
+    if (photoInput) photoInput.value = '';
+    if (albumInput) albumInput.value = '';
+  }
 }
 
-// 鍵盤無障礙：相機按鈕為 label[role=button]，補上 Enter/Space 觸發
-if (btnCameraText && photoInput) {
-  btnCameraText.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); photoInput.click(); }
+if (photoInput) photoInput.addEventListener('change', (e) => handlePhotoFile(e.target.files?.[0]));
+if (albumInput) albumInput.addEventListener('change', (e) => handlePhotoFile(e.target.files?.[0]));
+
+// 鍵盤無障礙：相機／相簿按鈕為 label[tabindex]，補上 Enter/Space 觸發
+for (const lbl of document.querySelectorAll('label[tabindex]')) {
+  lbl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lbl.click(); }
   });
 }
 
@@ -690,6 +731,101 @@ function fillFieldsFromEntities(ent) {
   if (pieces && ent.pieces) pieces.value = ent.pieces;
 }
 
+// ===== 草稿自動保存與常用寄件人記憶 =====
+let _draftTimer = null;
+function setDraftIndicator(text) {
+  if (!draftStatusEl) return;
+  draftStatusEl.textContent = text;
+  draftStatusEl.classList.toggle('is-saved', Boolean(text));
+}
+
+function collectDraftSnapshot() {
+  const snap = {};
+  for (const [k, node] of Object.entries(FIELD_MAP)) {
+    if (node) snap[k] = node.value || '';
+  }
+  return snap;
+}
+
+function scheduleDraftSave() {
+  if (_draftTimer) clearTimeout(_draftTimer);
+  _draftTimer = setTimeout(() => {
+    const snap = collectDraftSnapshot();
+    const hasAny = Object.entries(snap).some(([k, v]) => k !== 'date' && String(v).trim());
+    if (hasAny) {
+      if (draftStore.save(snap)) setDraftIndicator('草稿已自動保存');
+    } else {
+      draftStore.clear();
+      setDraftIndicator('');
+    }
+  }, 350);
+}
+
+function clearInvalidHighlights() {
+  for (const node of [awb, seller, buyer, desc]) {
+    if (node) node.classList.remove('input-invalid');
+  }
+}
+
+function syncSenderPresetUi() {
+  if (!btnApplySender) return;
+  const preset = senderPresetStore.load();
+  btnApplySender.disabled = !preset;
+  btnApplySender.title = preset ? `套用：${preset.seller || preset.sellerAddr}` : '尚未儲存常用寄件人';
+}
+
+if (btnSaveSender) {
+  btnSaveSender.addEventListener('click', () => {
+    const ok = senderPresetStore.save({
+      seller: seller?.value,
+      sellerAddr: sellerAddr?.value,
+      phone: phoneEl?.value,
+    });
+    if (!ok) {
+      showToast('請先填寫寄件人或寄件人地址');
+      seller?.focus();
+      return;
+    }
+    syncSenderPresetUi();
+    showToast('已儲存為常用寄件人');
+  });
+}
+
+if (btnApplySender) {
+  btnApplySender.addEventListener('click', () => {
+    const preset = senderPresetStore.load();
+    if (!preset) return;
+    if (seller && preset.seller) seller.value = preset.seller;
+    if (sellerAddr && preset.sellerAddr) sellerAddr.value = preset.sellerAddr;
+    if (phoneEl && preset.phone) phoneEl.value = preset.phone;
+    clearInvalidHighlights();
+    scheduleDraftSave();
+    showToast('已套用常用寄件人資料');
+  });
+}
+
+// 恢復草稿或預設今日日期
+(function initFormState() {
+  const draft = draftStore.load();
+  if (draft) {
+    for (const [k, node] of Object.entries(FIELD_MAP)) {
+      if (node && typeof draft[k] === 'string' && draft[k]) node.value = draft[k];
+    }
+    setDraftIndicator('已恢復上次草稿');
+  }
+  if (dateEl && !dateEl.value.trim()) {
+    dateEl.value = new Date().toISOString().slice(0, 10);
+  }
+  for (const node of Object.values(FIELD_MAP)) {
+    if (!node) continue;
+    node.addEventListener('input', () => {
+      node.classList.remove('input-invalid');
+      scheduleDraftSave();
+    });
+  }
+  syncSenderPresetUi();
+})();
+
 // NER 按鈕禁用狀態同步（有文字才可按）
 function syncNerButtonState() {
   if (!btnRunNER) return;
@@ -701,35 +837,39 @@ syncNerButtonState();
 if (btnRunNER && rawText) {
   btnRunNER.addEventListener('click', () => {
     const val = (rawText.value || '').trim();
-    if (!val) { setStatus('請先拍照'); return; }
+    if (!val) { setStatus('請先拍照或貼上文字'); return; }
     const ent = parseTextWithNER(val);
     fillFieldsFromEntities(ent);
-    setStatus('已完成智能帶入。');
+    scheduleDraftSave();
+    clearInvalidHighlights();
+    setStatus('已完成智能帶入，請核對欄位');
+    showToast('已完成 NER 智能帶入');
   });
 }
 
 if (btnClear) {
   btnClear.addEventListener('click', () => {
-    [awb, dateEl, seller, sellerAddr, buyer, buyerAddr, countryEl, postalCodeEl, phoneEl, desc, amount, weight, pieces, rawText]
-      .forEach(e => { if (e) e.value = ''; });
+    Object.values(FIELD_MAP).forEach(e => { if (e) e.value = ''; });
+    if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
+    if (photoPreviewBox) { photoPreviewBox.classList.add('hidden'); photoPreviewBox.open = false; }
+    if (previewImg) previewImg.removeAttribute('src');
+    draftStore.clear();
+    setDraftIndicator('');
+    clearInvalidHighlights();
     setStatus('');
+    setOutStatus('');
     syncNerButtonState();
+    showToast('已清空所有欄位與草稿');
   });
 }
 
 // =========================================================
-// PDF 生成邏輯
+// PDF 生成與分享邏輯（嚴格保留精確校準座標）
 // =========================================================
 
-// 防抖守衛：防止重複點擊觸發多次並行生成
 let _pdfGenerating = false;
 
-btnPdf.addEventListener('click', async () => {
-  if (_pdfGenerating) return;
-  _pdfGenerating = true;
-  btnPdf.disabled = true;
-
-  // 補全收件人地址：合併郵遞區號與目的地國家（若尚未包含於地址中）
+async function generateInvoicePdf() {
   const postalVal  = (postalCodeEl?.value || '').trim();
   const countryVal = (countryEl?.value || '').trim();
   const phoneVal   = (phoneEl?.value || '').trim();
@@ -742,7 +882,6 @@ btnPdf.addEventListener('click', async () => {
     fullBuyerAddr = fullBuyerAddr ? `${fullBuyerAddr}\n${countryVal}` : countryVal;
   }
 
-  // 補全寄件人地址：將電話號碼附加至地址末行（若尚未包含）
   let fullSellerAddr = (sellerAddr?.value || '').trim();
   if (phoneVal && !fullSellerAddr.includes(phoneVal)) {
     fullSellerAddr = fullSellerAddr ? `${fullSellerAddr}\nTEL: ${phoneVal}` : `TEL: ${phoneVal}`;
@@ -761,154 +900,196 @@ btnPdf.addEventListener('click', async () => {
     pieces:     pieces.value.trim(),
   };
 
-  setOutStatus('準備生成 PDF...', 'info');
-
-  const allText = Object.values(data).join('');
-  const hasChinese = /[一-龥]/.test(allText);
-  if (hasChinese) {
-    const proceed = confirm('⚠️ 偵測到中文字元！\n\nPDF 字型僅支援英文/數字，中文將顯示為「??」。\n\n是否仍要繼續生成？');
-    if (!proceed) {
-      setOutStatus('已取消生成', 'info');
-      _pdfGenerating = false;
-      btnPdf.disabled = false;
-      return;
+  // 必填欄位溫和防呆提示
+  clearInvalidHighlights();
+  const missing = H.validateRequiredFields(data);
+  if (missing.length) {
+    missing.forEach((m) => FIELD_MAP[m.key]?.classList.add('input-invalid'));
+    const labels = missing.map((m) => m.label).join('、');
+    const forceProceed = confirm(`以下必填欄位尚未填寫：\n${labels}\n\n是否仍要繼續生成 PDF？`);
+    if (!forceProceed) {
+      FIELD_MAP[missing[0].key]?.focus();
+      setOutStatus(`請補填：${labels}`, 'warning');
+      return null;
     }
   }
 
-  try {
-    const { PDFDocument, StandardFonts, rgb } = PDFLib;
-    let pdf = await PDFDocument.create();
-    let page;
-    const wantTpl  = useFedExTpl && useFedExTpl.checked;
-    // 使用粗體字型，提升發票可讀性
-    const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
-    const size     = 10;
-    const DEBUG_BOX = false;
+  setOutStatus('準備生成 PDF…', 'info');
 
-    if (wantTpl) {
-      let tplBytes = null;
-      let mime = 'application/pdf';
+  if (H.hasNonAsciiPdfWarning(Object.values(data))) {
+    const proceed = confirm('偵測到中文字元！\n\nPDF 內建標準字型僅支援英文與數字，中文字將顯示為「??」（全形標點會自動轉半形）。\n\n是否仍要繼續生成？');
+    if (!proceed) {
+      setOutStatus('已取消生成', 'info');
+      return null;
+    }
+  }
 
-      if (tplInput && tplInput.files && tplInput.files[0]) {
-        tplBytes = await tplInput.files[0].arrayBuffer();
-        mime = tplInput.files[0].type;
-      } else {
-        const targetFile = 'assets/fedex-commercial-invoice-form-tw.pdf';
-        try {
-          const resp = await fetch(targetFile);
-          if (resp.ok) {
-            tplBytes = await resp.arrayBuffer();
-          } else {
-            throw new Error(`找不到檔案: ${targetFile}`);
-          }
-        } catch (e) {
-          console.error(e);
-          alert(`錯誤：無法讀取模板檔案 (${targetFile})。\n\n請確認檔案已放入 assets 資料夾中。`);
-          page = pdf.addPage([595.28, 841.89]);
-        }
-      }
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const pdf = await PDFDocument.create();
+  let page;
+  const wantTpl  = useFedExTpl && useFedExTpl.checked;
+  const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const size     = 10;
+  const DEBUG_BOX = false;
 
-      if (tplBytes) {
-        if (mime.includes('pdf')) {
-          const tplPdf = await PDFDocument.load(tplBytes);
-          const [tplPage] = await pdf.copyPages(tplPdf, [0]);
-          page = pdf.addPage(tplPage);
-        } else {
-          const A4 = [595.28, 841.89];
-          page = pdf.addPage(A4);
-          const img = mime.includes('png') ? await pdf.embedPng(tplBytes) : await pdf.embedJpg(tplBytes);
-          page.drawImage(img, { x: 0, y: 0, width: A4[0], height: A4[1] });
-        }
-        setOutStatus('已套用 FedEx 模板', 'info');
-      }
+  if (wantTpl) {
+    let tplBytes = null;
+    let mime = 'application/pdf';
+
+    if (tplInput && tplInput.files && tplInput.files[0]) {
+      tplBytes = await tplInput.files[0].arrayBuffer();
+      mime = tplInput.files[0].type;
     } else {
-      page = pdf.addPage([595.28, 841.89]);
+      const targetFile = 'assets/fedex-commercial-invoice-form-tw.pdf';
+      try {
+        const resp = await fetch(targetFile);
+        if (resp.ok) {
+          tplBytes = await resp.arrayBuffer();
+        } else {
+          throw new Error(`找不到檔案: ${targetFile}`);
+        }
+      } catch (e) {
+        console.error(e);
+        alert(`錯誤：無法讀取模板檔案 (${targetFile})。\n\n請確認檔案已放入 assets 資料夾中。`);
+        page = pdf.addPage([595.28, 841.89]);
+      }
     }
 
-    if (!page) page = pdf.addPage([595.28, 841.89]);
-
-    // 自動讀取頁面實際尺寸（適配任意 PDF 模板）
-    const { width: pgW, height: pgH } = page.getSize();
-    console.debug(`[PDF] 頁面尺寸: ${pgW.toFixed(1)} × ${pgH.toFixed(1)} pt`);
-
-    // 繪製單行文字（粗體，自動過濾中文為 ??）
-    const drawField = (text, x, y) => {
-      if (!text) return;
-      const safeText = String(text).replace(/[一-龥]/g, '??');
-      if (DEBUG_BOX) {
-        const textWidth = boldFont.widthOfTextAtSize(safeText, size);
-        page.drawRectangle({ x, y: y - 2, width: textWidth + 4, height: 12, borderColor: rgb(1, 0, 0), borderWidth: 1 });
+    if (tplBytes) {
+      if (mime.includes('pdf')) {
+        const tplPdf = await PDFDocument.load(tplBytes);
+        const [tplPage] = await pdf.copyPages(tplPdf, [0]);
+        page = pdf.addPage(tplPage);
+      } else {
+        const A4 = [595.28, 841.89];
+        page = pdf.addPage(A4);
+        const img = mime.includes('png') ? await pdf.embedPng(tplBytes) : await pdf.embedJpg(tplBytes);
+        page.drawImage(img, { x: 0, y: 0, width: A4[0], height: A4[1] });
       }
-      page.drawText(safeText, { x, y, size, font: boldFont, color: rgb(0, 0, 0) });
-    };
+      setOutStatus('已套用 FedEx 官方模板', 'info');
+    }
+  } else {
+    page = pdf.addPage([595.28, 841.89]);
+  }
 
-    // 分段換行：先以 \n 切成硬換行段落，再對每段以字元寬度軟換行
-    // 確保 TEL/郵遞區號/國家 等附加行不會橫向溢出至其他欄位
-    const wrapText = (text, x, y, maxWidth) => {
-      let currentY = y;
-      const segments = String(text || '').split('\n');
-      for (const segment of segments) {
-        const words = segment.trim().split(/\s+/).filter(Boolean);
-        if (words.length === 0) continue; // 跳過空行，不推進 Y 軸
-        let line = '';
-        for (const w of words) {
-          const candidate = line ? `${line} ${w}` : w;
-          const candidateWidth = boldFont.widthOfTextAtSize(candidate, size);
-          if (line && candidateWidth > maxWidth) {
-            drawField(line.trim(), x, currentY);
-            line = w;
-            currentY -= 13; // 軟換行行距 13pt
-          } else {
-            line = candidate;
-          }
-        }
-        if (line.trim()) {
+  if (!page) page = pdf.addPage([595.28, 841.89]);
+
+  const { width: pgW, height: pgH } = page.getSize();
+  console.debug(`[PDF] 頁面尺寸: ${pgW.toFixed(1)} × ${pgH.toFixed(1)} pt`);
+
+  // 繪製單行文字（WinAnsi 安全淨化，避免全形標點或特殊字元導致崩潰）
+  const drawField = (text, x, y) => {
+    if (!text) return;
+    const safeText = H.sanitizePdfText(text);
+    if (!safeText) return;
+    if (DEBUG_BOX) {
+      const textWidth = boldFont.widthOfTextAtSize(safeText, size);
+      page.drawRectangle({ x, y: y - 2, width: textWidth + 4, height: 12, borderColor: rgb(1, 0, 0), borderWidth: 1 });
+    }
+    page.drawText(safeText, { x, y, size, font: boldFont, color: rgb(0, 0, 0) });
+  };
+
+  const wrapText = (text, x, y, maxWidth) => {
+    let currentY = y;
+    const segments = String(text || '').split('\n');
+    for (const segment of segments) {
+      const cleanSeg = H.sanitizePdfText(segment);
+      const words = cleanSeg.split(/\s+/).filter(Boolean);
+      if (words.length === 0) continue;
+      let line = '';
+      for (const w of words) {
+        const candidate = line ? `${line} ${w}` : w;
+        const candidateWidth = boldFont.widthOfTextAtSize(candidate, size);
+        if (line && candidateWidth > maxWidth) {
           drawField(line.trim(), x, currentY);
-          currentY -= 13; // 硬換行：段落結束後下移一行
+          line = w;
+          currentY -= 13;
+        } else {
+          line = candidate;
         }
       }
-    };
+      if (line.trim()) {
+        drawField(line.trim(), x, currentY);
+        currentY -= 13;
+      }
+    }
+  };
 
-    // ===== 精確座標（由校準工具測量）=====
-    drawField(data.awb,    pgW * 0.1732, pgH * 0.9103); // #1 AWB 編號
-    drawField(data.date,   pgW * 0.2254, pgH * 0.8759); // #2 出口日期
-    drawField(data.seller, pgW * 0.0166, pgH * 0.8181); // #3 寄件人名稱
-    wrapText(data.sellerAddr, pgW * 0.0166, pgH * 0.8039, pgW * 0.44); // #3 寄件人地址（含電話）
-    drawField(data.buyer,  pgW * 0.6809, pgH * 0.8315); // #4 收件人名稱
-    wrapText(data.buyerAddr,  pgW * 0.4531, pgH * 0.8139, pgW * 0.44); // #4 收件人地址（含郵遞區號/國家）
-    drawField(data.pieces, pgW * 0.1791, pgH * 0.5499); // #5 件數
-    drawField(data.desc,   pgW * 0.4045, pgH * 0.5516); // #6 貨品描述
-    drawField(data.weight, pgW * 0.7189, pgH * 0.5566); // #7 重量
-    drawField(data.amount, pgW * 0.79,   pgH * 0.5583); // #8 單價
-    drawField(data.amount, pgW * 0.8707, pgH * 0.5566); // #8 總價
-    drawField(data.pieces, pgW * 0.1684, pgH * 0.2355); // 底部合計件數
-    drawField(data.weight, pgW * 0.7177, pgH * 0.2372); // 底部合計重量
-    drawField(data.amount, pgW * 0.8553, pgH * 0.2372); // 底部合計金額
-    drawField(data.seller, pgW * 0.2028, pgH * 0.1199); // 簽名欄-名稱
-    drawField(data.date,   pgW * 0.7141, pgH * 0.1182); // 簽名欄-日期
+  // ===== 精確座標（由校準工具測量）=====
+  drawField(data.awb,    pgW * 0.1732, pgH * 0.9103); // #1 AWB 編號
+  drawField(data.date,   pgW * 0.2254, pgH * 0.8759); // #2 出口日期
+  drawField(data.seller, pgW * 0.0166, pgH * 0.8181); // #3 寄件人名稱
+  wrapText(data.sellerAddr, pgW * 0.0166, pgH * 0.8039, pgW * 0.44); // #3 寄件人地址（含電話）
+  drawField(data.buyer,  pgW * 0.6809, pgH * 0.8315); // #4 收件人名稱
+  wrapText(data.buyerAddr,  pgW * 0.4531, pgH * 0.8139, pgW * 0.44); // #4 收件人地址（含郵遞區號/國家）
+  drawField(data.pieces, pgW * 0.1791, pgH * 0.5499); // #5 件數
+  drawField(data.desc,   pgW * 0.4045, pgH * 0.5516); // #6 貨品描述
+  drawField(data.weight, pgW * 0.7189, pgH * 0.5566); // #7 重量
+  drawField(data.amount, pgW * 0.79,   pgH * 0.5583); // #8 單價
+  drawField(data.amount, pgW * 0.8707, pgH * 0.5566); // #8 總價
+  drawField(data.pieces, pgW * 0.1684, pgH * 0.2355); // 底部合計件數
+  drawField(data.weight, pgW * 0.7177, pgH * 0.2372); // 底部合計重量
+  drawField(data.amount, pgW * 0.8553, pgH * 0.2372); // 底部合計金額
+  drawField(data.seller, pgW * 0.2028, pgH * 0.1199); // 簽名欄-名稱
+  drawField(data.date,   pgW * 0.7141, pgH * 0.1182); // 簽名欄-日期
 
-    const pdfBytes = await pdf.save();
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = `FedEx_Invoice_TW_${Date.now()}.pdf`;
-    link.click();
-    // 延遲釋放 Object URL，確保下載啟動後清理記憶體
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  const pdfBytes = await pdf.save();
+  return { pdfBytes, filename: H.buildPdfFilename(data), pgW, pgH };
+}
 
-    setOutStatus(`✅ PDF 下載成功！(${pgW.toFixed(0)}×${pgH.toFixed(0)}pt)`, 'success');
-    setTimeout(() => setOutStatus(''), 5000);
+function downloadPdfBlob(pdfBytes, filename) {
+  const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
 
+async function runPdfAction(mode) {
+  if (_pdfGenerating) return;
+  _pdfGenerating = true;
+  if (btnPdf) btnPdf.disabled = true;
+  if (btnSharePdf) btnSharePdf.disabled = true;
+  try {
+    const out = await generateInvoicePdf();
+    if (!out) return;
+    if (mode === 'share' && typeof File === 'function' && navigator.share) {
+      const pdfFile = new File([out.pdfBytes], out.filename, { type: 'application/pdf' });
+      if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
+        try {
+          await navigator.share({ files: [pdfFile], title: out.filename, text: 'FedEx 商業發票 PDF' });
+          setOutStatus(`已分享：${out.filename}`, 'success');
+          showToast('PDF 分享完成');
+          return;
+        } catch (shareErr) {
+          if (shareErr && shareErr.name === 'AbortError') {
+            setOutStatus('已取消分享', 'info');
+            return;
+          }
+          // 瀏覽器拒絕檔案分享時自動降級為下載
+        }
+      }
+    }
+    downloadPdfBlob(out.pdfBytes, out.filename);
+    const note = mode === 'share' ? '（此瀏覽器不支援直接分享檔案，已自動下載）' : '';
+    setOutStatus(`PDF 已下載：${out.filename}${note}`, 'success');
+    showToast(`已生成 ${out.filename}`);
+    setTimeout(() => setOutStatus(''), 6000);
   } catch (e) {
     console.error(e);
     alert('生成失敗：' + e.message);
-    setOutStatus('⛔ 生成錯誤，請查看控制台', 'error');
+    setOutStatus('生成錯誤，請檢查欄位內容或重試', 'error');
   } finally {
     _pdfGenerating = false;
-    btnPdf.disabled = false;
+    if (btnPdf) btnPdf.disabled = false;
+    if (btnSharePdf) btnSharePdf.disabled = false;
   }
-});
+}
+
+if (btnPdf) btnPdf.addEventListener('click', () => runPdfAction('download'));
+if (btnSharePdf) btnSharePdf.addEventListener('click', () => runPdfAction('share'));
 
 // T-2: 頁面關閉時清理 Tesseract Worker，釋放 WebWorker 資源
 window.addEventListener('pagehide', () => {

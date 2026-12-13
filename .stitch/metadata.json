@@ -1,0 +1,23 @@
+{
+  "projectId": "4500581439297923640",
+  "title": "FedEx Commercial Invoice v3 — Ops",
+  "designSystem": {
+    "assetId": "assets/3a90219df2f84df788a25b14d769ce74",
+    "designMd": ".stitch/DESIGN.md",
+    "brandColors": {
+      "canvasDark": "#111113",
+      "accentAmber": "#D4A853",
+      "accentGold": "#E8C573",
+      "canvasLight": "#F5F3EE"
+    }
+  },
+  "screens": [
+    {
+      "id": "29efab00e76e4b17865a0a789b9a0d6d",
+      "title": "商業發票 OCR",
+      "deviceType": "MOBILE",
+      "localPng": ".stitch/designs/invoice-v3.png"
+    }
+  ],
+  "updatedAt": "2026-12-13"
+}

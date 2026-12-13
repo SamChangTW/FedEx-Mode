@@ -1,24 +1,24 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="dark">
 
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="拍照 OCR 智能帶入欄位，一鍵生成 FedEx 商業發票 PDF，支援離線使用（PWA）" />
-  <meta name="theme-color" content="#C8B47E" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="拍照 OCR 智能帶入欄位，一鍵生成與分享 FedEx 商業發票 PDF，支援離線使用（PWA）" />
+  <meta name="theme-color" content="#111113" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>FedEx 模式｜OCR 商業發票</title>
-  <link rel="manifest" href="manifest.json">
+  <link rel="manifest" href="manifest.json" />
 
-  <!-- Google Fonts: Noto Sans TC (D-1) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" />
+  <!-- Google Fonts: Noto Sans TC + Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;900&family=Inter:wght@400;500;600;700&display=swap" />
 
-  <!-- 所有樣式表集中在 head，避免 FOUC（樣式閃爍）-->
+  <!-- 單一樣式源（消除舊版 TSAA 覆寫衝突與 FOUC） -->
   <link rel="stylesheet" href="style.css" />
-  <link rel="stylesheet" href="ui/tsaa_tokens.css" />
-
-  <!-- Toast 樣式已併入 style.css（CSS 單一樣式源） -->
 
   <script src="version.js"></script>
   <script>
@@ -49,8 +49,8 @@
             await Promise.all(cacheNames.map(name => caches.delete(name)));
           }
           localStorage.setItem('pwa_version', APP_VERSION);
-          showUpdateToast(`✨ 系統已更新至最新版 (${APP_VERSION})，正在重新載入…`);
-          setTimeout(() => window.location.reload(true), 1500);
+          showUpdateToast(`系統已更新至最新版 (${APP_VERSION})，正在重新載入…`);
+          setTimeout(() => window.location.reload(), 1200);
         })();
       }
     } else {
@@ -66,135 +66,246 @@
   </script>
 </head>
 
-<body class="theme-scheduler tsaa-layout">
-
-  <!-- 更新通知 Toast（版本更新時顯示）-->
+<body>
+  <!-- 版本更新通知 Toast -->
   <div id="update-toast" role="status" aria-live="polite"></div>
 
-  <header>
-    <h1>商業發票（OCR）</h1>
-    <div class="sub" id="app-subtitle">手機版 · 鈦灰 × 香檳金</div>
-  </header>
-
-  <main>
-    <section class="tsaa-card">
-      <h2>1) 取像與文字</h2>
-
-      <!-- Gemini API Key 設定區 -->
-      <div id="geminiSettingsBar">
-        <div class="gemini-settings-header">
-          <span id="geminiModeLabel" class="gemini-mode-label"></span>
-          <button id="btnToggleGeminiSettings" type="button" class="tsaa-btn btn-sm" aria-expanded="false" aria-controls="geminiSettingsPanel">&#9881; Gemini 設定</button>
+  <div id="app">
+    <!-- ── Sticky Header ──────────────────────────────────── -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+            <path d="M14 2v6h6" />
+            <path d="M8 13h8M8 17h5" />
+          </svg>
         </div>
-        <div id="geminiSettingsPanel">
-          <div class="gemini-panel-inner">
-            <label class="gemini-panel-label">✨ Gemini API Key（儲存於本機，不會上傳）</label>
-            <p class="gemini-privacy-notice">⚠️ 啟用 Gemini 模式後，拍攝的圖片將傳送至 Google 伺服器進行 AI 辨識。請勿拍攝含高度機密資訊的文件。</p>
-            <div class="gemini-key-row">
-              <input id="geminiApiKeyInput" type="password" placeholder="輸入 Gemini API Key" class="gemini-key-input" />
-              <button id="btnSaveGeminiKey" type="button" class="tsaa-btn btn-sm">&#10003; 儲存</button>
-              <button id="btnClearGeminiKey" type="button" class="tsaa-btn btn-sm btn-danger">&#10005; 清除</button>
+        <div class="brand-text">
+          <h1>商業發票 OCR</h1>
+          <div class="sub" id="app-subtitle">FEDEX INVOICE OPS</div>
+        </div>
+      </div>
+      <button id="btnTheme" class="theme-pill" type="button" aria-label="切換深色與戶外日光模式" aria-pressed="false">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none" />
+        </svg>
+        <span id="themeLabel">暗黑</span>
+      </button>
+    </header>
+
+    <main>
+      <!-- ══ STEP 1: 取像與智慧辨識 ══════════════════════════ -->
+      <section class="step-card">
+        <h2 class="step-title">
+          <span class="step-num">1</span>
+          <span>取像與智慧辨識</span>
+        </h2>
+
+        <!-- Gemini API Key 設定條 -->
+        <div id="geminiSettingsBar">
+          <div class="gemini-settings-header">
+            <span id="geminiModeLabel" class="gemini-mode-label"></span>
+            <button id="btnToggleGeminiSettings" type="button" class="btn-subtle btn-sm" aria-expanded="false" aria-controls="geminiSettingsPanel">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
+              </svg>
+              <span>API 設定</span>
+            </button>
+          </div>
+
+          <div id="geminiSettingsPanel">
+            <div class="gemini-panel-inner">
+              <label class="gemini-panel-label" for="geminiApiKeyInput">Gemini API Key（僅儲存於本機裝置，不寫入雲端）</label>
+              <p class="gemini-privacy-notice">啟用 Gemini 3.8 Vision 後，拍攝照片將傳送至 Google 伺服器解析；請避免拍攝含機密個資文件。</p>
+              <div class="gemini-key-row">
+                <input id="geminiApiKeyInput" type="password" placeholder="輸入 Gemini API Key" class="gemini-key-input" autocomplete="off" />
+                <button id="btnSaveGeminiKey" type="button" class="btn-primary btn-sm">儲存</button>
+                <button id="btnClearGeminiKey" type="button" class="btn-danger btn-sm">清除</button>
+              </div>
+              <small class="gemini-key-hint">可於 <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> 免費申請 API Key</small>
             </div>
-            <small class="gemini-key-hint">從 <a href="https://aistudio.google.com/app/apikey" target="_blank">Google AI Studio</a> 取得免費 Key</small>
           </div>
         </div>
-      </div>
 
-      <div class="row">
-        <label id="btnCameraText" for="photoInput" role="button" tabindex="0" class="tsaa-btn">
-          啟動相機（拍照取文字）
-        </label>
-        <button id="btnRunNER" type="button" class="tsaa-btn">使用文字智能帶入（NER）</button>
-        <small id="textExtractStatus" class="text-hint" role="status" aria-live="polite"></small>
-      </div>
-      <input id="photoInput" type="file" accept="image/*" capture="environment"
-        class="visually-hidden" />
-      <textarea id="rawText" rows="5" placeholder="將從相片擷取的文字會顯示在此，或可直接貼上（標籤、AWB、發票或螢幕截圖文字）"></textarea>
-      <small class="form-note">
-        說明：有 Gemini API Key 時拍照將直接由 AI 辨識填入欄位。無 Key 時降級為本地 Tesseract OCR + NER。
-      </small>
-    </section>
+        <!-- 拍照主鈕 + 相簿選圖 -->
+        <div class="camera-group">
+          <label id="btnCameraText" for="photoInput" role="button" tabindex="0" class="camera-btn">
+            <span class="camera-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
+                <circle cx="12" cy="13" r="3.5" />
+              </svg>
+            </span>
+            <span class="camera-title">拍攝提單／發票標籤</span>
+            <span class="camera-sub">AI 自動擷取 AWB、寄收件人、貨品與金額</span>
+          </label>
+          <input id="photoInput" type="file" accept="image/*" capture="environment" class="visually-hidden" />
 
-    <section class="tsaa-card">
-      <h2>2) 欄位確認</h2>
-      <div class="grid">
-        <label>AWB 編號 <span class="required-mark">*</span>
-          <input id="awb" inputmode="numeric" placeholder="例如：772165000095" required />
-        </label>
-        <label>發票日期
-          <input id="date" placeholder="YYYY-MM-DD" />
-        </label>
-        <label class="full">寄件人（Sender）<span class="required-mark">*</span>
-          <input id="seller" placeholder="公司名稱或姓名" required />
-        </label>
-        <label class="full">寄件人地址（Sender Address）
-          <textarea id="sellerAddr" placeholder="街道與門牌號、城市、州/省、郵遞區號、國家" rows="2"></textarea>
-        </label>
-        <label class="full">收件人（Recipient）<span class="required-mark">*</span>
-          <input id="buyer" placeholder="公司名稱或姓名" required />
-        </label>
-        <label class="full">收件人地址（Recipient Address）
-          <textarea id="buyerAddr" placeholder="街道與門牌號、城市、州/省、郵遞區號、國家" rows="2"></textarea>
-        </label>
-        <label>國家（Country）
-          <input id="country" placeholder="例如：Taiwan / 美國 / JP / TW" />
-        </label>
-        <label>郵遞區號（Postal Code）
-          <input id="postalCode" placeholder="例如：100、90210、10110" />
-        </label>
-        <label>電話（Phone）
-          <input id="phone" placeholder="例如：+886 912345678" />
-        </label>
-        <label class="full">貨品說明（Description）<span class="required-mark">*</span>
-          <input id="desc" placeholder="例如：Paperboard Box" required />
-        </label>
-        <label>金額（Amount / USD）
-          <input id="amount" type="number" step="0.01" placeholder="數字，例如：120.00" />
-        </label>
-        <label>重量（Weight）
-          <input id="weight" placeholder="例如：0.50 KG 或 1 LB" />
-        </label>
-        <label>件數（Pieces）
-          <input id="pieces" inputmode="numeric" placeholder="例如：1" />
-        </label>
-      </div>
-      <div class="row">
-        <button id="btnClear" type="button" class="tsaa-btn btn-ghost">清空欄位</button>
-      </div>
-    </section>
+          <label class="album-link" for="albumInput" tabindex="0">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <circle cx="8.5" cy="9.5" r="1.5" />
+              <path d="m21 16-5-5-4 4-2-2-5 5" />
+            </svg>
+            <span>從手機相簿選取照片</span>
+            <input id="albumInput" type="file" accept="image/*" class="visually-hidden" />
+          </label>
+        </div>
 
-    <section class="tsaa-card">
-      <h2>3) 輸出</h2>
-      <div class="row">
-        <button id="btnPdf" type="button" class="tsaa-btn">生成 PDF（制式表格）</button>
-        <span id="outStatus" role="status" aria-live="polite"></span>
-      </div>
-      <div class="row">
-        <label class="check-row">
-          <input id="useFedExTpl" type="checkbox" checked /> 使用 FedEx 官方版型（背景疊字）
-        </label>
-      </div>
-      <div class="row tpl-row" id="tplRow">
-        <input id="tplInput" type="file" accept="image/png, image/jpeg, application/pdf" />
-        <small class="text-hint">可上傳模板（PDF/PNG/JPG）。若留空，將嘗試載入 assets/fedex-commercial-invoice-form-tw.pdf</small>
-      </div>
-    </section>
-  </main>
+        <!-- 可收合提單原圖預覽（對照核對欄位神器） -->
+        <details id="photoPreviewBox" class="preview-drawer hidden">
+          <summary>
+            <span>查看剛拍攝的提單原圖（核對對照用）</span>
+            <svg class="icon-xs chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </summary>
+          <div class="preview-body">
+            <img id="preview" alt="提單原始照片預覽" />
+          </div>
+        </details>
 
-  <footer>
-    <small>FedEx 商業發票助手 · 僅必要欄位 · 可離線使用（PWA）</small>
-    <br>
-    <small class="footer-sig">by Sam Chang</small>
-  </footer>
+        <small id="textExtractStatus" class="extract-status" role="status" aria-live="polite"></small>
 
-  <!-- 外部套件 (S-8: 加入 SRI integrity 防供應鏈攻擊) -->
+        <textarea id="rawText" rows="4" placeholder="貼上提單文字、截圖文字或檢視 OCR 原始擷取內容…"></textarea>
+
+        <button id="btnRunNER" type="button" class="btn-secondary">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7V4h16v3M9 20h6M12 4v16" />
+          </svg>
+          <span>使用文字智能帶入（NER）</span>
+        </button>
+
+        <small class="form-note">
+          有設定 API Key 時自動走 Gemini 3.8 Vision 辨識；無 Key 時離線使用瀏覽器 Tesseract OCR ＋ NER 帶入。
+        </small>
+      </section>
+
+      <!-- ══ STEP 2: 發票欄位核對 ════════════════════════════ -->
+      <section class="step-card">
+        <h2 class="step-title">
+          <span class="step-num">2</span>
+          <span>發票欄位核對</span>
+        </h2>
+
+        <!-- 常用寄件人與自動草稿工具列 -->
+        <div class="preset-strip">
+          <div class="preset-actions">
+            <button id="btnApplySender" type="button" class="chip-btn" disabled>套用常用寄件人</button>
+            <button id="btnSaveSender" type="button" class="chip-btn">存為常用</button>
+          </div>
+          <span id="draftStatus" class="draft-status" role="status" aria-live="polite"></span>
+        </div>
+
+        <div class="grid">
+          <label>AWB 編號 <span class="required-mark">*</span>
+            <input id="awb" inputmode="numeric" placeholder="例：772165000095" required />
+          </label>
+          <label>發票日期
+            <input id="date" type="date" placeholder="YYYY-MM-DD" />
+          </label>
+          <label class="full">寄件人（Sender）<span class="required-mark">*</span>
+            <input id="seller" placeholder="公司名稱或姓名" required />
+          </label>
+          <label class="full">寄件人地址（Sender Address）
+            <textarea id="sellerAddr" placeholder="街道與門牌號、城市、州/省、郵遞區號、國家" rows="2"></textarea>
+          </label>
+          <label class="full">收件人（Recipient）<span class="required-mark">*</span>
+            <input id="buyer" placeholder="公司名稱或姓名" required />
+          </label>
+          <label class="full">收件人地址（Recipient Address）
+            <textarea id="buyerAddr" placeholder="街道與門牌號、城市、州/省、郵遞區號、國家" rows="2"></textarea>
+          </label>
+          <label>國家（Country）
+            <input id="country" placeholder="例：Taiwan / US / JP" />
+          </label>
+          <label>郵遞區號（Postal Code）
+            <input id="postalCode" placeholder="例：115 / 90210" />
+          </label>
+          <label class="full">電話（Phone）
+            <input id="phone" type="tel" placeholder="例：+886 912-345-678" />
+          </label>
+          <label class="full">貨品說明（Description）<span class="required-mark">*</span>
+            <input id="desc" placeholder="例：Paperboard Box / Electronic Samples" required />
+          </label>
+        </div>
+
+        <div class="grid-3">
+          <label>金額（USD）
+            <input id="amount" type="number" step="0.01" inputmode="decimal" placeholder="120.00" />
+          </label>
+          <label>重量
+            <input id="weight" placeholder="0.50 KG" />
+          </label>
+          <label>件數
+            <input id="pieces" inputmode="numeric" placeholder="1" />
+          </label>
+        </div>
+
+        <div class="card-footer-row">
+          <button id="btnClear" type="button" class="text-btn text-btn-danger">清空全部欄位與草稿</button>
+        </div>
+      </section>
+
+      <!-- ══ STEP 3: 輸出與分享 PDF ══════════════════════════ -->
+      <section class="step-card">
+        <h2 class="step-title">
+          <span class="step-num">3</span>
+          <span>輸出與分享 PDF</span>
+        </h2>
+
+        <div class="tpl-bar">
+          <label class="check-row">
+            <input id="useFedExTpl" type="checkbox" checked />
+            <span>使用 FedEx 官方版型（背景疊字）</span>
+          </label>
+          <button id="btnToggleTpl" type="button" class="text-btn" aria-expanded="false" aria-controls="tplRow">自訂底圖</button>
+        </div>
+
+        <div class="tpl-row hidden" id="tplRow">
+          <input id="tplInput" type="file" accept="image/png, image/jpeg, application/pdf" />
+          <small class="text-hint">可上傳自訂模板（PDF / PNG / JPG）。留空預設使用官方版型。</small>
+        </div>
+
+        <div class="export-actions">
+          <button id="btnPdf" type="button" class="btn-primary">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+              <path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3" />
+            </svg>
+            <span>生成商業發票 PDF</span>
+          </button>
+          <button id="btnSharePdf" type="button" class="btn-secondary btn-share">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="18" cy="5" r="3" />
+              <circle cx="6" cy="12" r="3" />
+              <circle cx="18" cy="19" r="3" />
+              <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+            </svg>
+            <span>分享 PDF</span>
+          </button>
+        </div>
+
+        <div id="outStatus" role="status" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <small>FedEx 商業發票助手 · 支援離線 PWA · <span class="footer-sig">by Sam Chang</span></small>
+    </footer>
+
+    <div id="app-toast" class="app-toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <!-- 外部套件 (S-8: 保留 SRI integrity 防供應鏈攻擊) -->
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" integrity="sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F" crossorigin="anonymous"></script>
-  <!-- 版本常量已於 head 載入（version.js 單源）-->
-  <!-- 主邏輯 -->
+  <!-- 純邏輯輔助模組 + 主邏輯 -->
+  <script src="invoice-helpers.js"></script>
   <script src="main.js"></script>
-  <!-- 主題載入（最後執行，供覆蓋 CSS 變數）-->
-  <script src="ui/theme-loader.js"></script>
 </body>
 
 </html>

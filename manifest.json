@@ -1,12 +1,12 @@
 {
   "name": "FedEx 模式 OCR 商業發票",
   "short_name": "FedEx OCR Invoice",
-  "description": "拍照 OCR 智能帶入欄位，一鍵生成 FedEx 商業發票 PDF",
+  "description": "拍照 OCR 智能帶入欄位，一鍵生成與分享 FedEx 商業發票 PDF",
   "start_url": ".",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#1E2A44",
-  "theme_color": "#C8B47E",
+  "background_color": "#111113",
+  "theme_color": "#111113",
   "icons": [
     {
       "src": "assets/fedex-icon.png",

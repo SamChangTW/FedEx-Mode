@@ -19,3 +19,6 @@ FedEx_Mode_v1.7M-F-W-R2_Mobile_ZH-TW/
 
 # HS Code 查詢 PWA 部署鏡像（2026-07-10 另立門戶；源=Antigravity scratch，母 repo 為 Public 不收）
 HSCode查詢/
+
+# Stitch 生成的本地暫存截圖（保留 .stitch/DESIGN.md 與 metadata.json）
+.stitch/designs/
